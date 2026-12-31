@@ -114,30 +114,39 @@ Integer_ from_float(Float_ x) {
 template<typename Float_, typename Value_>
 Float_ to_float(Value_ x) {
     const auto val = get_value(x);
-
-    // protect against the various -1 operations.
-    constexpr auto xmax = get_max<I<decltype(x)> >();
-    if constexpr(xmax == 0) {
-        return 0;
-    } else if (val == 0) {
-        return 0;
-    }
-
-    constexpr auto frad = std::numeric_limits<Float_>::radix;
-    constexpr auto fdig = std::numeric_limits<Float_>::digits;
+    typedef I<decltype(val)> Integer;
 
     // Only considering IEEE-754 binary formats, to keep things simple.
     // Also I don't even have the hardware to test the other formats.
+    constexpr auto frad = std::numeric_limits<Float_>::radix;
+    constexpr auto fdig = std::numeric_limits<Float_>::digits;
     static_assert(frad == 2);
     static_assert(std::numeric_limits<Float_>::is_iec559);
 
-    // Checking digits first, because attempting to right-shift an integer by a number equal to or more than its bits is UB.
-    if constexpr(std::numeric_limits<I<decltype(val)> >::digits > fdig) {
-        // We can represent '2^fdig' itself due to the implicit leading bit on the mantissa in a (normal) IEEE binary float.
-        // Thus, we subtract 1 to avoid throwing an error when 'x == 2^fdig'.
-        if constexpr((xmax - 1) >> fdig) {
-            const auto y = (val - 1) >> fdig;
-            if (y) {
+    /* I keep on forgetting how this works, so here's an explanation.
+     * For our purposes, the IEEE FP format can be summarized as `1.x * 2^y` where:
+     * 
+     * - `x` is a binary fraction with `fdig - 1` bits, i.e., `0b111` would be `0.5 + 0.25 + 0.125`.
+     * - `y` is a integer encoded by the exponent, all we need to know right now is that it's non-negative. 
+     *
+     * So, an integer value of 1 would be represented by `x = 0b0000...000` and `y = 0`.
+     * 2 would be represented by `x = 0b0000...000` and `y = 1`, 3 would be represented by `0b1000...000` and `y = 1`, and so on.
+     * For any given `y`, incrementing an integer requires flipping a bit at the `y`-th bit of `x`.
+     * All increments are possible until we reach `y = fdig`, where the bit to be flipped is beyond the size of `x`.
+     *
+     * Note that `2^fdig` is itself representable by `x = 0b000...` and `y = fdig`.
+     * We can also confirm that we can decrement as `2^fdig - 1` is just `x = 0b11111...111` and `y = fdig - 1`;
+     * this yields `(1 + 0.5 + ... + 2^-(fdig - 1)) * 2^y = 2^y + 2^(y - 1) + ... + 1 = 2^fdig - 1`.
+     *
+     * Thus, the largest consecutive integer that can be represented by an IEEE float is `2^fdig`.
+     */
+
+    // If the integer's width is less than or equal to the available float digits, then it can always be stored exactly.
+    // This check avoids UB from left-shifting an integer by a number equal to or more than its bits. 
+    if constexpr(std::numeric_limits<Integer>::digits > fdig) {
+        constexpr Integer threshold = (static_cast<Integer>(1) << fdig);
+        if constexpr(get_max<Value_>() > threshold) {
+            if (val > threshold) {
                 throw std::overflow_error("value is too large for the specified floating-point type");
             }
         }
